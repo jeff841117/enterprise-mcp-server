@@ -1,0 +1,22 @@
+# 本機 PostgreSQL（示範與測試用，帳號密碼只適合本機）
+#   docker compose up -d postgres
+#   docker compose down -v        # 清掉資料重來
+#
+# 兩個資料庫、兩組帳號（見 docker/postgres/init.sql）：
+#   emcp_owner：建表、建觸發器（EMCP_*_MIGRATION_URL）
+#   emcp_app  ：伺服器執行時使用；對 audit_logs 只有 SELECT / INSERT
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "55432:5432"
+    volumes:
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d emcp_audit"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

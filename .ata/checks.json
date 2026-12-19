@@ -1,0 +1,18 @@
+[
+  {
+    "name": "pytest",
+    "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider",
+    "timeoutSec": 600,
+    "kind": "test",
+    "stage": "gate",
+    "purpose": "專案的測試全部通過（PostgreSQL 測試在沒有設定 EMCP_TEST_POSTGRES 時跳過）"
+  },
+  {
+    "name": "ruff",
+    "command": ".venv\\Scripts\\python.exe -m ruff check src tests scripts",
+    "timeoutSec": 120,
+    "kind": "lint",
+    "stage": "gate",
+    "purpose": "程式碼符合 lint 規則"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "actors": [
+    {"actor_id": "u-admin-01", "max_role": "admin", "display_name": "Ada (platform admin)"},
+    {"actor_id": "u-operator-01", "max_role": "operator", "display_name": "Omar (support operator)"},
+    {"actor_id": "u-viewer-01", "max_role": "viewer", "display_name": "Vic (read-only analyst)"},
+    {"actor_id": "svc-triage-bot", "max_role": "operator", "display_name": "Ticket triage service account"}
+  ]
+}

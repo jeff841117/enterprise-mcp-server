@@ -1,0 +1,69 @@
+{
+  "pages": [
+    {
+      "id": "5f1c2a9e-0c8d-4f43-9a51-2b7d6e3c1001",
+      "title": "Postmortem: INC-2026-118 duplicate charges from refund webhook retries",
+      "space": "Incidents", "version": 3,
+      "last_edited_time": "2026-12-02T03:15:00.000Z", "last_edited_by": "Priya Nair",
+      "blocks": [
+        {"type": "heading_2", "text": "Summary"},
+        {"type": "paragraph", "text": "On 2026-11-27 the payment provider retried refund webhooks after a 504 timeout. Our handler was not idempotent, so two orders were captured twice: ORD-1001 (Northwind Logistics) and ORD-1004 (Contoso Retail)."},
+        {"type": "heading_2", "text": "Impact"},
+        {"type": "bulleted_list_item", "text": "Northwind Logistics (CUST-1001): USD 12,480.00 captured twice on ORD-1001; tracked in OPS-1024."},
+        {"type": "bulleted_list_item", "text": "Contoso Retail (CUST-1002): USD 645.20 captured twice on ORD-1004; refunded, see OPS-1026."},
+        {"type": "heading_2", "text": "Action items"},
+        {"type": "bulleted_list_item", "text": "Deduplicate webhook events by provider event id (OPS-1025)."},
+        {"type": "bulleted_list_item", "text": "Alert when one order has more than one capture."}
+      ]
+    },
+    {
+      "id": "8a3e7b10-4d2f-4b6a-8c11-5e9f0a7d2002",
+      "title": "Runbook: handling duplicate charges and refunds",
+      "space": "Support", "version": 5,
+      "last_edited_time": "2026-11-29T10:00:00.000Z", "last_edited_by": "Marco Diaz",
+      "blocks": [
+        {"type": "heading_2", "text": "When to use"},
+        {"type": "paragraph", "text": "A customer reports being charged twice, or the refund webhook alert fires."},
+        {"type": "heading_2", "text": "Steps"},
+        {"type": "bulleted_list_item", "text": "Confirm both captures in the payment provider dashboard."},
+        {"type": "bulleted_list_item", "text": "Check the order in the operational DB; only orders in 'paid' or 'delivered' can move to 'refunded'."},
+        {"type": "bulleted_list_item", "text": "Issue the refund in the provider first, then update the order status."},
+        {"type": "bulleted_list_item", "text": "Escalate to payments on-call if more than one customer is affected."}
+      ]
+    },
+    {
+      "id": "c47d9e21-7a6b-4e08-b3f2-1d8c5a6e3003",
+      "title": "Account notes: Northwind Logistics",
+      "space": "Accounts", "version": 2,
+      "last_edited_time": "2026-12-05T08:10:00.000Z", "last_edited_by": "Lena Park",
+      "blocks": [
+        {"type": "paragraph", "text": "Enterprise customer (CUST-1001) since 2024, APAC region. Billing contact sits in the finance team."},
+        {"type": "heading_2", "text": "Contract"},
+        {"type": "bulleted_list_item", "text": "Premium SLA 99.9% with service credits for billing errors."},
+        {"type": "heading_2", "text": "Open escalations"},
+        {"type": "bulleted_list_item", "text": "Duplicate charge on ORD-1001 during INC-2026-118; SLA credit requested in SUP-311."}
+      ]
+    },
+    {
+      "id": "e92b0f54-3c1a-4d77-9e60-7f2a8b1c4004",
+      "title": "Guide: SAML SSO for enterprise tenants",
+      "space": "Support", "version": 1,
+      "last_edited_time": "2025-06-14T02:00:00.000Z", "last_edited_by": "Marco Diaz",
+      "blocks": [
+        {"type": "paragraph", "text": "Collect the identity provider metadata URL and the customer's email domain."},
+        {"type": "bulleted_list_item", "text": "Create the SAML connection and map the email attribute."},
+        {"type": "bulleted_list_item", "text": "Test with one admin account before enforcing SSO."}
+      ]
+    },
+    {
+      "id": "1b6f3d88-9e2c-4a05-a7d4-6c0e9b2f5005",
+      "title": "EU warehouse: label printer troubleshooting",
+      "space": "Operations", "version": 1,
+      "last_edited_time": "2026-12-06T12:30:00.000Z", "last_edited_by": "Jonas Weber",
+      "blocks": [
+        {"type": "paragraph", "text": "If carrier labels take longer than 10 seconds, roll the printer driver back to the previous version."},
+        {"type": "bulleted_list_item", "text": "Known issue tracked in OPS-1031."}
+      ]
+    }
+  ]
+}

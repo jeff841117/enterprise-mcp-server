@@ -1,0 +1,2 @@
+# 統一用 LF：這個專案預期會在 macOS / Linux 上重現，也避免 Windows 的 autocrlf 改到檔案
+* text=auto eol=lf

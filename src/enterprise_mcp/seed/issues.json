@@ -1,0 +1,89 @@
+{
+  "projects": ["OPS", "SUP"],
+  "issues": [
+    {
+      "id": "10024", "key": "OPS-1024",
+      "fields": {
+        "project": {"key": "OPS"}, "issuetype": {"name": "Bug"},
+        "summary": "ORD-1001 double-charged after refund webhook retry",
+        "description": "Northwind Logistics (CUST-1001) reports two captures for order ORD-1001, USD 24,960.00 in total. Linked incident INC-2026-118. Suspected root cause: the refund webhook handler is not idempotent and the payment provider retried after a 504.",
+        "status": {"name": "In Progress"}, "priority": {"name": "High"},
+        "labels": ["payments", "incident", "northwind"],
+        "assignee": {"displayName": "Priya Nair"}, "reporter": {"displayName": "svc-triage-bot"},
+        "created": "2026-11-27T15:12:00.000+0000", "updated": "2026-12-03T10:40:00.000+0000"
+      }
+    },
+    {
+      "id": "10025", "key": "OPS-1025",
+      "fields": {
+        "project": {"key": "OPS"}, "issuetype": {"name": "Story"},
+        "summary": "Make the refund webhook handler idempotent",
+        "description": "Persist payment-provider event ids and skip duplicates before capturing. Follow-up action item from INC-2026-118.",
+        "status": {"name": "To Do"}, "priority": {"name": "Highest"},
+        "labels": ["payments", "tech-debt"],
+        "assignee": null, "reporter": {"displayName": "Priya Nair"},
+        "created": "2026-11-28T02:30:00.000+0000", "updated": "2026-11-28T02:30:00.000+0000"
+      }
+    },
+    {
+      "id": "10026", "key": "OPS-1026",
+      "fields": {
+        "project": {"key": "OPS"}, "issuetype": {"name": "Bug"},
+        "summary": "ORD-1004 duplicate capture for Contoso Retail",
+        "description": "Second customer affected by INC-2026-118. Duplicate capture refunded on 2026-11-29; order ORD-1004 marked refunded.",
+        "status": {"name": "Done"}, "priority": {"name": "High"},
+        "labels": ["payments", "incident"],
+        "assignee": {"displayName": "Marco Diaz"}, "reporter": {"displayName": "svc-triage-bot"},
+        "created": "2026-11-27T16:05:00.000+0000", "updated": "2026-11-29T16:30:00.000+0000"
+      }
+    },
+    {
+      "id": "20311", "key": "SUP-311",
+      "fields": {
+        "project": {"key": "SUP"}, "issuetype": {"name": "Task"},
+        "summary": "Northwind Logistics requests SLA credit after duplicate charge",
+        "description": "Account manager asks for a billing-error SLA credit on ORD-1001. Waiting for finance approval; refund of the duplicate capture must land first (see OPS-1024).",
+        "status": {"name": "Waiting for customer"}, "priority": {"name": "Medium"},
+        "labels": ["northwind", "account"],
+        "assignee": {"displayName": "Lena Park"}, "reporter": {"displayName": "Lena Park"},
+        "created": "2026-11-30T01:20:00.000+0000", "updated": "2026-12-05T08:00:00.000+0000"
+      }
+    },
+    {
+      "id": "10019", "key": "OPS-1019",
+      "fields": {
+        "project": {"key": "OPS"}, "issuetype": {"name": "Task"},
+        "summary": "Northwind Logistics SSO onboarding",
+        "description": "Configure SAML SSO for the Northwind Logistics tenant.",
+        "status": {"name": "Done"}, "priority": {"name": "Low"},
+        "labels": ["northwind", "onboarding"],
+        "assignee": {"displayName": "Marco Diaz"}, "reporter": {"displayName": "Lena Park"},
+        "created": "2024-03-05T03:00:00.000+0000", "updated": "2024-03-12T09:00:00.000+0000"
+      }
+    },
+    {
+      "id": "10031", "key": "OPS-1031",
+      "fields": {
+        "project": {"key": "OPS"}, "issuetype": {"name": "Bug"},
+        "summary": "Carrier label printing slow in EU warehouse",
+        "description": "Label generation takes 40s per parcel since the printer driver update; delays shipments such as ORD-1008.",
+        "status": {"name": "In Progress"}, "priority": {"name": "Medium"},
+        "labels": ["shipping"],
+        "assignee": {"displayName": "Jonas Weber"}, "reporter": {"displayName": "Jonas Weber"},
+        "created": "2026-12-02T08:00:00.000+0000", "updated": "2026-12-06T12:00:00.000+0000"
+      }
+    },
+    {
+      "id": "20305", "key": "SUP-305",
+      "fields": {
+        "project": {"key": "SUP"}, "issuetype": {"name": "Task"},
+        "summary": "Litware Labs cannot download invoices",
+        "description": "Invoice PDF download returns an empty file for the Litware Labs account.",
+        "status": {"name": "To Do"}, "priority": {"name": "Low"},
+        "labels": ["billing"],
+        "assignee": null, "reporter": {"displayName": "Lena Park"},
+        "created": "2026-12-10T05:30:00.000+0000", "updated": "2026-12-10T05:30:00.000+0000"
+      }
+    }
+  ]
+}

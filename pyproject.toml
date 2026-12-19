@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "enterprise-mcp-server"
+version = "0.1.0"
+description = "Enterprise multi-source MCP server: heterogeneous adapters, graceful degradation, RBAC and tamper-evident audit logs."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.4,<3",
+    "pydantic>=2.7,<3",
+    "pydantic-settings>=2.4,<3",
+    "sqlalchemy[asyncio]>=2.0.30,<3",
+    "aiosqlite>=0.20",
+    "asyncpg>=0.29",
+]
+
+[project.scripts]
+enterprise-mcp = "enterprise_mcp.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=1.0",
+    "ruff>=0.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/enterprise_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra"
+markers = [
+    "postgres: needs EMCP_TEST_POSTGRES_URL (docker compose up -d postgres)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
