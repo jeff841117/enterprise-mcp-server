@@ -471,3 +471,9 @@ scripts/
 docs/architecture.md         完整設計文件（各階段的決策與理由）
 docker-compose.yml · docker/postgres/init.sql · .env.example
 ```
+
+---
+
+## 授權
+
+[MIT](LICENSE)

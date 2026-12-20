@@ -7,6 +7,8 @@ name = "enterprise-mcp-server"
 version = "0.1.0"
 description = "Enterprise multi-source MCP server: heterogeneous adapters, graceful degradation, RBAC and tamper-evident audit logs."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.4,<3",
