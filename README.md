@@ -365,12 +365,13 @@ python scripts/demo_search.py "Northwind Logistics" \
 ### 測試
 
 ```
-pytest            →  217 passed, 5 skipped in 16.37s
+pytest（SQLite）                       →  217 passed, 5 skipped in 16.37s
+EMCP_TEST_POSTGRES=… pytest（含 PostgreSQL 17）→  222 passed in 17.48s
 ruff check src tests scripts          →  All checks passed!
 ruff format --check src tests scripts →  all files already formatted
 ```
 
-測試透過完整 MCP 協定呼叫正式工具（`mcp.Client(server)`），外加兩個真正的子程序測試（stdio、streamable-http）。跳過的 5 個是 PostgreSQL 測試，見 [已知限制](#設計取捨與已知限制)。
+測試透過完整 MCP 協定呼叫正式工具（`mcp.Client(server)`），外加兩個真正的子程序測試（stdio、streamable-http）。跳過的 5 個是 PostgreSQL 測試，需要 Docker；在 PostgreSQL 17 上實跑全部通過（防竄改觸發器擋得住 owner 的 UPDATE / DELETE / TRUNCATE、`emcp_app` 沒有修改權限也刪不掉觸發器、advisory lock 下 40 筆並發寫入雜湊鏈完整、竄改可偵測、端到端）。
 
 ### 每源獨立 timeout
 
@@ -400,7 +401,7 @@ Knowledge Base 注入 10 秒延遲、每源 timeout 用預設的 2 秒，`script
 | `gather-raises` | Stage 4 | `asyncio.gather` 改成 `return_exceptions=False` | 4 passed | 4 failed | 抓到 |
 | `global-timeout-only` | Stage 4 | 只對整個 `gather` 套一個總時限 | 5 passed | 3 failed | 抓到 |
 | `pii-unmasked` | Stage 4 | 遮罩時一律使用 admin 權限 | 8 passed | 6 failed（admin 的 2 個本來就該通過） | 抓到 |
-| `pg-advisory-lock-removed` | Stage 5 | PostgreSQL 拿掉 `pg_advisory_xact_lock` | — | — | 未執行（需要 PostgreSQL） |
+| `pg-advisory-lock-removed` | Stage 5 | PostgreSQL 拿掉 `pg_advisory_xact_lock` | 1 passed | 1 failed（連跑 3 次都抓到：雜湊鏈在第 2 筆分岔） | 抓到 |
 
 ```bash
 python scripts/mutation_check.py                       # 全部；任何突變沒被抓到，結束碼為 1
@@ -423,7 +424,6 @@ EMCP_TEST_POSTGRES=localhost:55432 python scripts/mutation_check.py --only pg-ad
 **已知限制**
 
 - **streamable-http 沒有傳輸層認證**：身分只靠工具參數加上 actor 名冊驗證。預設只綁 `127.0.0.1`，啟動時印出警告；不要對外開放。正式環境應改用 OAuth token 決定身分（介面在 `security/identity.py`，替換點只有一個）。
-- **PostgreSQL 模式在這次的環境沒有實際跑過**：開發機的 Docker Desktop 沒有啟動。`docker-compose.yml`、`init.sql`、5 個 PostgreSQL 測試與 `pg-advisory-lock-removed` 突變都已寫好，照 [PostgreSQL 模式](#postgresql-模式docker) 的指令即可驗證。
 - **只在 Python 3.13 上測試過**；`requires-python >= 3.11`，但 3.11 / 3.12 沒有實際跑過。
 - **上游是假的**：Issue Tracker 與 Knowledge Base 是記憶體內的假伺服器，伺服器重啟後回到假資料初始狀態；只有營運庫與稽核庫會持久化。
 - **雜湊鏈抓不到「把最後幾筆整段砍掉」**：需要定期把最新 `row_hash` 送到外部錨點，本專案不做。資料表 owner 也可以 `DROP TABLE`，所以伺服器不使用 owner 帳號。

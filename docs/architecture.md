@@ -426,4 +426,4 @@ results = await asyncio.gather(*tasks, return_exceptions=True)
 - `scripts/mutation_check.py`：把各階段做過的突變整理成可重現的腳本（突變定義在 `scripts/mutants.py`，由 `scripts/mutation_plugin.py` 在測試子程序的記憶體裡套用，不動檔案）。每個突變先跑基準、再跑突變；需要 PostgreSQL 的突變只在設定 `EMCP_TEST_POSTGRES` 時執行。
 - `scripts/demo_search.py`：啟動真正的 stdio 伺服器並以 `EMCP_FAULT_*` 注入故障，README 的 JSON 範例由它產生。
 - 上游錯誤訊息改成把 Jira 的 `errorMessages` 陣列攤平成文字（原本會印出 Python list 的括號）；營運庫結果標題改用 ASCII 分隔符，避免主控台編碼問題。
-- PostgreSQL 驗證：開發機的 Docker Desktop 未啟動，`pytest -m postgres` 與 `pg-advisory-lock-removed` 突變沒有實際執行，列在 README 的已知限制。
+- PostgreSQL 驗證（2026-12-20 補跑）：在 PostgreSQL 17 上 `pytest -m postgres` 5 個全過、完整測試 222 個全過；`pg-advisory-lock-removed` 突變連跑 3 次都被抓到（拿掉鎖後雜湊鏈在第 2 筆分岔）。
