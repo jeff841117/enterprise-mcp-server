@@ -3,6 +3,7 @@
 規則：
 - ``actor_id`` / ``role`` 有獨立欄位，不進 payload。
 - 敏感鍵名 → ``[REDACTED]``（不分大小寫、camelCase / kebab-case 都認得）。
+- 文字中的金鑰 → ``[REDACTED]``：PEM 私鑰、``Bearer …``、JWT、``sk-…``。
 - 文字中的 email → ``j***@example.com``；13–19 位數字（可含空白或 -）→ ``****1234``。
 - 長文字（> 256 字）→ 只留長度與 sha256：證明寫了什麼，但不把內容複製進稽核庫。
 - 巢狀深度、list 長度有上限；非 JSON 型別轉成型別名稱。
@@ -45,10 +46,40 @@ _SENSITIVE_WHOLE_TOKENS = frozenset({"ssn", "cvv", "cvc", "pin"})
 
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _KEY_SEPARATORS = re.compile(r"[_\-\s.]+")
+# 前面不設邊界：中文也算 \w，「信箱jane@…」「_jane@…」會因此整個不匹配。
+# 網域只往前看、不吃掉：兩個 email 直接相連時，前一個的網域也是後一個的帳號開頭。
+# \uff20 是全形的 @，中文輸入法很容易打出來。
 _EMAIL = re.compile(
-    r"(?<![\w.+-])([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})"
+    r"([A-Za-z0-9])[A-Za-z0-9._%+-]*(?=[@\uff20][A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})"
 )
 _CARD_NUMBER = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+
+# 內嵌在文字裡的金鑰。寧可多遮：漏掉的代價是金鑰外洩，多遮只是少看到一個字。
+# 邊界用 ASCII 字元判斷，不用 \b：中文也算 \w，「金鑰sk-…」中間沒有 \b。
+_PEM_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+_SECRETS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # 沒有結尾標記（被截斷）時遮到文字結束
+    (re.compile(rf"-----BEGIN {_PEM_LABEL}.*?(?:-----END {_PEM_LABEL}|\Z)", re.DOTALL), REDACTED),
+    # 至少 8 個字，或含有數字：「bearer of」「bearer tokens」不是金鑰
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(Bearer)\s+"
+            r"(?:[A-Za-z0-9._~+/=|:-]{8,}|(?=[A-Za-z._~+/=|:-]*[0-9])[A-Za-z0-9._~+/=|:-]+)",
+            re.IGNORECASE,
+        ),
+        rf"\1 {REDACTED}",
+    ),
+    # JWT / JWE：標頭是 base64url 的 '{"'，也就是 eyJ；JWE 可能有空的一段（連續兩個點）
+    (re.compile(r"eyJ[A-Za-z0-9_-]+(?:\.{1,2}[A-Za-z0-9_-]+){1,4}"), REDACTED),
+    # 至少 16 個字，或 8 個字以上且含有數字：「sk-SK」「sk-learn」不是金鑰
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])sk-"
+            r"(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{8,})"
+        ),
+        REDACTED,
+    ),
+)
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -80,7 +111,10 @@ def _sanitize_text(text: str) -> JsonValue:
     if len(text) > MAX_TEXT_LENGTH:
         digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
         return {"redacted": "long_text", "length": len(text), "sha256": digest}
-    text = _EMAIL.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", clean_text(text))
+    text = clean_text(text)
+    for pattern, replacement in _SECRETS:  # 要在卡號之前：金鑰裡的長數字先被改掉就認不出來了
+        text = pattern.sub(replacement, text)
+    text = _EMAIL.sub(r"\1***", text)
     return _CARD_NUMBER.sub(_mask_card, text)
 
 

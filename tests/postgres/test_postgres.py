@@ -18,13 +18,14 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from support.harness import ADMIN, OPERATOR, VIEWER, body, running_server
+from sqlalchemy.ext.asyncio import create_async_engine
+from support.harness import ADMIN, OPERATOR, PROBE_TITLE, VIEWER, body, running_server
 
 from enterprise_mcp.config import Settings
 from enterprise_mcp.persistence.db import create_engine, migrate
 from enterprise_mcp.schemas import ErrorCode, OrderStatus, Role
 from enterprise_mcp.schemas.audit import AuditOutcome, AuditTarget
-from enterprise_mcp.security.audit import AuditEvent, AuditLogger
+from enterprise_mcp.security.audit import AuditEvent, AuditLogger, AuditUnavailableError
 from enterprise_mcp.security.rbac import ROLE_PERMISSIONS
 
 PG = os.environ.get("EMCP_TEST_POSTGRES")
@@ -185,3 +186,89 @@ async def test_end_to_end_on_postgres_with_least_privilege(settings: Settings) -
         )
         assert (order.status, previous) == (OrderStatus.DELIVERED, OrderStatus.SHIPPED)
         assert order.updated_at <= datetime.now(UTC)
+
+
+# ---------- ping()：讀得到不代表寫得進去 ----------
+
+
+@pytest.mark.parametrize(
+    ("revoke", "grant"),
+    [
+        ("REVOKE INSERT ON audit_logs FROM emcp_app", "GRANT INSERT ON audit_logs TO emcp_app"),
+        (
+            "REVOKE USAGE ON SEQUENCE audit_logs_seq_seq FROM emcp_app",
+            "GRANT USAGE ON SEQUENCE audit_logs_seq_seq TO emcp_app",
+        ),
+    ],
+    ids=["no-insert", "no-sequence-usage"],
+)
+async def test_ping_detects_missing_write_privileges(audit_schema, revoke: str, grant: str) -> None:
+    logger = _app_logger()
+    try:
+        await logger.ping()
+        async with audit_schema.begin() as conn:
+            await conn.exec_driver_sql(revoke)
+        assert (await logger.query()).records == []  # 讀取照常
+        with pytest.raises(AuditUnavailableError):
+            await logger.append(_event(1))  # 確認這個情境真的寫不進去
+        with pytest.raises(AuditUnavailableError):
+            await logger.ping()
+
+        async with audit_schema.begin() as conn:
+            await conn.exec_driver_sql(grant)
+        await logger.ping()
+    finally:
+        async with audit_schema.begin() as conn:  # 中途失敗也要還原，不影響之後使用這個資料庫的人
+            await conn.exec_driver_sql(grant)
+        await logger.engine.dispose()
+
+
+async def test_ping_detects_a_read_only_database(audit_schema) -> None:
+    engine = create_async_engine(
+        AUDIT_APP, connect_args={"server_settings": {"default_transaction_read_only": "on"}}
+    )
+    logger = AuditLogger(engine=engine, manage_schema=False)
+    try:
+        assert (await logger.query()).records == []
+        with pytest.raises(AuditUnavailableError):
+            await logger.ping()
+    finally:
+        await engine.dispose()
+
+
+async def test_ping_leaves_no_row_and_no_sequence_gap(audit_schema) -> None:
+    logger = _app_logger()
+    try:
+        await asyncio.gather(*(logger.ping() for _ in range(10)))
+        record = await logger.append(_event(1))
+        assert record.seq == 1  # 序列不隨交易回復，試寫不能消耗它
+        async with audit_schema.connect() as conn:
+            assert await conn.scalar(text("SELECT count(*) FROM audit_logs")) == 1
+    finally:
+        await logger.engine.dispose()
+
+
+async def test_write_tool_is_rejected_when_the_app_role_cannot_insert(settings: Settings) -> None:
+    await _reset(AUDIT_OWNER, "audit_logs")
+    await _reset(OPS_OWNER, "orders", "customers")
+    pg_settings = settings.model_copy(
+        update={
+            "audit_database_url": AUDIT_APP,
+            "audit_migration_url": AUDIT_OWNER,
+            "ops_database_url": OPS_APP,
+            "ops_migration_url": OPS_OWNER,
+        }
+    )
+    owner = create_engine(AUDIT_OWNER)
+    try:
+        async with running_server(pg_settings) as h:
+            before = await h.business_state()
+            async with owner.begin() as conn:
+                await conn.exec_driver_sql("REVOKE INSERT ON audit_logs FROM emcp_app")
+            result = await h.call("create_issue", title=PROBE_TITLE, **OPERATOR)
+            assert body(result)["error"]["code"] == "AUDIT_UNAVAILABLE"
+            assert await h.business_state() == before  # 沒有留痕的能力，就什麼都不能執行
+    finally:
+        async with owner.begin() as conn:  # 還原，不影響之後使用這個資料庫的人
+            await conn.exec_driver_sql("GRANT INSERT ON audit_logs TO emcp_app")
+        await owner.dispose()

@@ -114,3 +114,35 @@ def test_upstream_error_details_are_flattened_for_both_dialects() -> None:
         "rate limited (HTTP 429): Rate limit exceeded.; Try later."
     )
     assert translate_http_error(IT, notion).message == "conflict (HTTP 409): page is at version 7"
+
+
+# ---------- 中文比對 ----------
+
+
+@pytest.mark.parametrize(
+    ("query", "tokens"),
+    [
+        ("退款政策", ["退款", "款政", "政策"]),
+        ("退", ["退"]),  # 單字查詢保留單字
+        ("refund 退款", ["refund", "退款"]),
+        ("ORD-1001重複扣款", ["ord-1001", "重複", "複扣", "扣款"]),  # 中英文之間沒有空白
+        ("退款，退款！", ["退款"]),  # 標點斷詞、重複的詞只留一個
+        ("𠮷野家", ["𠮷野", "野家"]),  # 基本平面以外的漢字
+    ],
+)
+def test_tokenize_splits_chinese_into_bigrams(query: str, tokens: list[str]) -> None:
+    assert tokenize(query) == tokens
+
+
+def test_chinese_score_rewards_the_closer_match() -> None:
+    tokens = tokenize("退款政策")
+    assert score(tokens, [("企業客戶退款政策", 1.0)]) == 1.0
+    assert score(tokens, [("退款流程", 1.0)]) == round(1 / 3, 4)
+    assert score(tokens, [("出貨時程", 1.0)]) == 0.0
+
+
+def test_snippet_centres_on_a_chinese_hit() -> None:
+    text = "前言說明" * 60 + "退款政策以三十天為限" + "附錄資料" * 60
+    cut = snippet(text, tokenize("退款政策"), width=80)
+    assert "退款政策以三十天為限" in cut and cut.startswith("…") and cut.endswith("…")
+    assert len(cut) <= 82

@@ -234,7 +234,7 @@ CREATE INDEX ix_audit_outcome_ts ON audit_logs (outcome, timestamp_utc);
 
 - `actor_id`、`role` 有獨立欄位，不進 payload。
 - 鍵名包含 `password`、`secret`、`token`、`api_key`、`authorization`、`cookie`、`credential`、`private_key`、`ssn`、`credit_card`、`card_number`、`cvv`（不分大小寫）→ `"[REDACTED]"`。
-- 值的樣式：email → `j***@example.com`；13–19 位連續數字 → `****1234`。
+- 值的樣式：PEM 私鑰、`Bearer …`、JWT、`sk-…` → `"[REDACTED]"`（寧可多遮：漏掉的代價是金鑰外洩）；email → `j***@example.com`；13–19 位連續數字 → `****1234`。
 - 長文字（> 256 字，例如 KB 內容）→ `{"redacted": "long_text", "length": N, "sha256": "…"}`：證明寫了什麼，但不把內容複製進稽核庫。
 - 巢狀深度 > 5、list > 50 筆截斷。
 
@@ -367,7 +367,7 @@ PostgreSQL 版（`@pytest.mark.postgres`，設了 `EMCP_TEST_POSTGRES_URL` 才�
 
 - **handler 不信任參數裡的 `actor_id` / `role`**：已驗證的身分、request_id、有效權限一律從 `security.scope.current_scope()` 取得。攔截器是 request_id 的唯一來源，handler 回傳不同的 request_id 會被校正並記 warning。
 - **雜湊鏈併發**：同程序 `asyncio.Lock`；跨程序 SQLite `BEGIN IMMEDIATE`（`persistence/db.py` 自己發 BEGIN）、PostgreSQL `pg_advisory_xact_lock`。「讀最後一筆 row_hash → 算雜湊 → INSERT」在同一個交易內。測試涵蓋同程序 25 筆並發與兩個 AuditLogger（模擬兩個程序）30 筆並發。
-- **Fail-closed 的判定**：`AuditLogger.ping()` 要能在 `EMCP_AUDIT_BUSY_TIMEOUT_SEC` 內拿到寫鎖且資料表存在，才算可用。稽核庫在啟動時就壞掉也不會讓伺服器起不來：讀取工具照常服務，寫入工具一律 `AUDIT_UNAVAILABLE`。
+- **Fail-closed 的判定**：`AuditLogger.ping()` 真的 INSERT 一列再回復，成功才算可用；SQLite 另外要在 `EMCP_AUDIT_BUSY_TIMEOUT_SEC` 內拿到寫鎖。只做 SELECT 不夠：唯讀的資料庫與沒有 INSERT 權限的帳號都會通過。試寫自己給負的 `seq`，因為 PostgreSQL 的序列不隨交易回復，取號會讓稽核紀錄出現像被刪過的缺號；序列權限改用 `has_sequence_privilege` 確認。代價是 PostgreSQL 每次試寫留下一筆看不見的 dead tuple，由 autovacuum 回收。稽核庫在啟動時就壞掉也不會讓伺服器起不來：讀取工具照常服務，寫入工具一律 `AUDIT_UNAVAILABLE`。
 - **授權通過之後的失敗**：SDK 參數驗證失敗 → `INVALID_ARGUMENT`（只回欄位與錯誤類型，不回傳入的值）；handler 例外 → `INTERNAL_ERROR`（原始訊息只進 log）；handler 回 `status=failed` → 攔截器把 `is_error` 設成 true。三者都寫 `FAILED`。
 - **沒有政策的工具**：啟動時 `verify_tool_policies()` 檢查註冊的工具與 `TOOL_POLICIES` 完全一致（含 output schema 名稱），不一致就拒絕啟動；執行期呼叫不存在的工具名稱 → `NO_POLICY` 拒絕並寫稽核（target_source = `unknown`）。
 
@@ -383,7 +383,7 @@ PostgreSQL 版（`@pytest.mark.postgres`，設了 `EMCP_TEST_POSTGRES_URL` 才�
 
 ID 格式依需求範例改為 `ORD-1001` / `CUST-1001`（Stage 1 原本是 `O-50001` / `C-1001`）。
 
-**方言**：Jira 日期是 `2026-11-27T15:12:00.000+0000`、優先度五級（`Highest` → `critical`）；Notion 的標題藏在 `properties.title.title[*].plain_text`、內文要另外抓 blocks、日期是 `...000Z`；營運庫是 SQL rows。三者都在 Adapter 內轉成同一種 `ContextItem`，`score` 由共用的 `matching.score` 算出（0..1），所以能放在一起排序。
+**方言**：Jira 日期是 `2026-11-27T15:12:00.000+0000`、優先度五級（`Highest` → `critical`）；Notion 的標題藏在 `properties.title.title[*].plain_text`、內文要另外抓 blocks、日期是 `...000Z`；營運庫是 SQL rows。三者都在 Adapter 內轉成同一種 `ContextItem`，`score` 由共用的 `matching.score` 算出（0..1），所以能放在一起排序。連續的漢字由 `matching.tokenize` 切成相鄰二字詞；500 字的中文查詢會有 499 個詞，所以營運庫把可搜尋的欄位接起來、每個詞只產生一個 `LIKE`，避免超過 SQLite 的運算式深度上限（1000）。
 
 **避免半套狀態**：建立工單的回應就是完整的 issue、KB 更新的回應附帶最新 blocks、訂單更新用已知的值組回結果，三個寫入都不需要「寫完再讀一次」。
 

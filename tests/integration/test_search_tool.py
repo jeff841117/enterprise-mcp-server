@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any
 
@@ -14,6 +15,7 @@ from support.harness import POSTMORTEM, VIEWER, body, running_server
 from enterprise_mcp.adapters.faults import FaultSpec
 from enterprise_mcp.config import Settings
 from enterprise_mcp.schemas import SourceName
+from enterprise_mcp.seed import load_seed
 
 IT, KB, DB = SourceName.ISSUE_TRACKER, SourceName.KNOWLEDGE_BASE, SourceName.OPERATIONAL_DB
 
@@ -246,3 +248,79 @@ async def test_invalid_search_arguments(settings: Settings, arguments: dict[str,
     async with running_server(settings) as h:
         result, data = await _search(h, **arguments)
     assert (result.is_error, data["error"]["code"]) == (True, "INVALID_ARGUMENT")
+
+
+# ---------- 中文查詢 ----------
+
+
+@pytest.fixture
+def chinese_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """內建假資料全是英文，這裡在三個來源各加一筆中文資料，走的是正式的載入路徑。"""
+
+    def load_with_chinese(name: str) -> dict[str, Any]:
+        data = load_seed(name)
+        if name == "issues":
+            issue = copy.deepcopy(data["issues"][0])
+            issue["key"] = "OPS-2001"
+            issue["fields"] |= {
+                "summary": "重複扣款客訴",
+                "description": "背景說明。" * 60 + "客戶要求依退款政策處理。" + "後續追蹤。" * 60,
+                "labels": [],
+            }
+            data["issues"].append(issue)
+        elif name == "kb_pages":
+            page = copy.deepcopy(data["pages"][0])
+            page |= {
+                "id": "0d9b6c52-7a41-4e0f-9c33-1f2e3d4c5001",
+                "title": "企業客戶退款政策",
+                "blocks": [{"type": "paragraph", "text": "三十天內可全額退款。"}],
+            }
+            data["pages"].append(page)
+        elif name == "operational":
+            data["customers"].append(
+                data["customers"][0]
+                | {
+                    "customer_id": "CUST-2001",
+                    "name": "退款政策顧問公司",
+                    "email": "ap@refund.example",
+                }
+            )
+            data["orders"].append(
+                data["orders"][0] | {"order_id": "ORD-2001", "customer_id": "CUST-2001"}
+            )
+        return data
+
+    monkeypatch.setattr("enterprise_mcp.container.load_seed", load_with_chinese)
+
+
+async def test_chinese_query_finds_all_three_sources(
+    settings: Settings, chinese_seed: None
+) -> None:
+    async with running_server(settings) as h:
+        result, data = await _search(h, query="退款政策")
+
+    assert (result.is_error, data["status"]) == (False, "ok")
+    found = {item["source_ref"]: item for item in data["results"]}
+    assert set(found) == {
+        "OPS-2001",
+        "0d9b6c52-7a41-4e0f-9c33-1f2e3d4c5001",
+        "CUST-2001",
+        "ORD-2001",
+    }
+    assert found["CUST-2001"]["score"] == 1.0
+    assert "退款政策" in found["OPS-2001"]["snippet"]  # 命中在長內文中段，摘錄要落在那裡
+
+
+async def test_mixed_language_query_uses_both_parts(settings: Settings, chinese_seed: None) -> None:
+    async with running_server(settings) as h:
+        _, data = await _search(h, query="refund 退款")
+    refs = {item["source_ref"] for item in data["results"]}
+    assert {POSTMORTEM, "0d9b6c52-7a41-4e0f-9c33-1f2e3d4c5001"} <= refs
+
+
+async def test_longest_chinese_query_does_not_break_any_source(settings: Settings) -> None:
+    """500 字的中文會切出 499 個詞；SQLite 的運算式深度上限是 1000。"""
+    query = "".join(chr(0x4E00 + i) for i in range(500))
+    async with running_server(settings) as h:
+        _, data = await _search(h, query=query)
+    assert (data["status"], data["degraded_sources"]) == ("ok", [])

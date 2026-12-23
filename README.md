@@ -77,7 +77,7 @@ handler 不信任參數裡的 `actor_id` / `role`（那只是「聲稱」），�
 | Knowledge Base | Notion：標題在 `properties.title.title[*].plain_text`，內文要另外抓 blocks（`rich_text` 陣列），日期 `...000Z` | blocks → markdown |
 | Operational DB | SQLAlchemy async（SQLite / PostgreSQL），只接受結構化篩選，**不接受任意 SQL** | rows → `Customer` / `Order`；依權限遮罩 email |
 
-三個來源的 `score` 都由同一套比對邏輯算出（0..1），所以能直接合併排序。
+三個來源的 `score` 都由同一套比對邏輯算出（0..1），所以能直接合併排序。中文沒有空白可以斷詞，連續的漢字切成相鄰二字詞比對（`退款政策` → `退款`、`款政`、`政策`）；英文與業務代碼維持整個詞。
 
 ---
 
@@ -338,7 +338,7 @@ python scripts/demo_search.py "Northwind Logistics" \
 
 ### Fail-Closed
 
-- 寫入工具執行前先確認稽核庫「寫得進去」（SQLite 要能在時限內拿到寫鎖、資料表存在）。不行就回 `AUDIT_UNAVAILABLE`，**不執行**。沒有紀錄，就不准寫。
+- 寫入工具執行前先確認稽核庫「寫得進去」：真的試寫一列再回復（不留下資料、不消耗流水號），所以唯讀的資料庫、沒有 INSERT 權限的帳號、拿不到寫鎖都會被擋下。不行就回 `AUDIT_UNAVAILABLE`，**不執行**。沒有紀錄，就不准寫。
 - 稽核庫在啟動時就壞掉，伺服器仍會啟動：讀取工具照常服務，寫入工具一律拒絕。
 - 寫入後才寫稽核失敗的極小時間窗：紀錄（已遮罩）寫到本地 spool 檔並發 CRITICAL log，不吞掉。
 
@@ -352,7 +352,7 @@ python scripts/demo_search.py "Northwind Logistics" \
 
 ### 遮罩
 
-- **稽核 payload**：`actor_id` / `role` 有獨立欄位、不進 payload；敏感鍵名（`password`、`token`、`api_key`、`authorization`、`ssn`、`cvv`…，認得 camelCase / kebab-case）→ `[REDACTED]`；文字中的 email → `j***@example.com`、13–19 位卡號 → `****1111`；超過 256 字的長文只存長度與 sha256。
+- **稽核 payload**：`actor_id` / `role` 有獨立欄位、不進 payload；敏感鍵名（`password`、`token`、`api_key`、`authorization`、`ssn`、`cvv`…，認得 camelCase / kebab-case）→ `[REDACTED]`；內嵌在一般文字裡的金鑰（`sk-…`、JWT、`Bearer …`、PEM 私鑰）→ `[REDACTED]`；文字中的 email → `j***@example.com`、13–19 位卡號 → `****1111`；超過 256 字的長文只存長度與 sha256。
 - **客戶 email（欄位層級權限）**：只有持有 `ops:read_pii` 的 admin 看得到完整 email；viewer、operator、降權使用的 admin 在 `search_enterprise_context` 與 `query_operational_db` 都只看到遮罩後的版本（連 snippet 裡也不會出現）。
 - 錯誤訊息不外洩：參數錯誤只回欄位與錯誤類型、不回傳入的值；handler 例外一律回 `internal error`，細節只進 log。
 
@@ -365,13 +365,13 @@ python scripts/demo_search.py "Northwind Logistics" \
 ### 測試
 
 ```
-pytest（SQLite）                       →  217 passed, 5 skipped in 16.37s
-EMCP_TEST_POSTGRES=… pytest（含 PostgreSQL 17）→  222 passed in 17.48s
+pytest（SQLite）                       →  282 passed, 10 skipped
+EMCP_TEST_POSTGRES=… pytest tests/postgres（PostgreSQL 17）→  10 passed
 ruff check src tests scripts          →  All checks passed!
 ruff format --check src tests scripts →  all files already formatted
 ```
 
-測試透過完整 MCP 協定呼叫正式工具（`mcp.Client(server)`），外加兩個真正的子程序測試（stdio、streamable-http）。跳過的 5 個是 PostgreSQL 測試，需要 Docker；在 PostgreSQL 17 上實跑全部通過（防竄改觸發器擋得住 owner 的 UPDATE / DELETE / TRUNCATE、`emcp_app` 沒有修改權限也刪不掉觸發器、advisory lock 下 40 筆並發寫入雜湊鏈完整、竄改可偵測、端到端）。
+測試透過完整 MCP 協定呼叫正式工具（`mcp.Client(server)`），外加兩個真正的子程序測試（stdio、streamable-http）。跳過的 10 個是 PostgreSQL 測試，需要 Docker；在 PostgreSQL 17 上實跑全部通過（防竄改觸發器擋得住 owner 的 UPDATE / DELETE / TRUNCATE、`emcp_app` 沒有修改權限也刪不掉觸發器、advisory lock 下 40 筆並發寫入雜湊鏈完整、竄改可偵測、收回 INSERT 或序列權限與唯讀時寫入工具會被擋下、端到端）。
 
 ### 每源獨立 timeout
 
@@ -427,6 +427,7 @@ EMCP_TEST_POSTGRES=localhost:55432 python scripts/mutation_check.py --only pg-ad
 - **只在 Python 3.13 上測試過**；`requires-python >= 3.11`，但 3.11 / 3.12 沒有實際跑過。
 - **上游是假的**：Issue Tracker 與 Knowledge Base 是記憶體內的假伺服器，伺服器重啟後回到假資料初始狀態；只有營運庫與稽核庫會持久化。
 - **雜湊鏈抓不到「把最後幾筆整段砍掉」**：需要定期把最新 `row_hash` 送到外部錨點，本專案不做。資料表 owner 也可以 `DROP TABLE`，所以伺服器不使用 owner 帳號。
+- **稽核的 email 遮罩只認英數字的地址**：帳號含中文或重音字母（`王小明@example.com`、`josé@example.com`）、中文網域（`jane@例子.com`）、網域用全形字母或句點（`jane@example．com`）目前不會遮，會原樣寫進稽核。
 - **spool 檔不會自動補寫**回稽核庫，需要人工處理。
 - **沒有 Alembic**：schema 用 `create_all` 加依方言的觸發器 DDL 建立。
 - SQLite 模式的金額欄位沒有真正的定點小數型別，精確的金額請用 PostgreSQL（`NUMERIC(12,2)`）。

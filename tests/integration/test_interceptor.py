@@ -463,3 +463,79 @@ async def test_every_tool_failure_shape_matches_its_output_schema(
         assert wire["isError"] is True
         assert wire["structuredContent"]["tool_name"] == tool
         assert CallToolResult.model_validate_json(result.model_dump_json(by_alias=True)) == result
+
+
+async def test_a_secret_pasted_into_a_ticket_never_reaches_the_audit_store(
+    settings: Settings, tmp_path: Path
+) -> None:
+    fake_key = "-".join(("sk", "x7Qz" * 6))  # 執行時才組出來，避免觸發提交時的金鑰掃描
+    async with running_server(settings) as h:
+        result = await h.call(
+            "create_issue",
+            title=f"輪替金鑰{fake_key}",
+            description=f"curl -H 'Authorization: Bearer {fake_key}'",
+            **OPERATOR,
+        )
+        assert result.is_error is False
+        [record] = (await h.audit.query()).records
+    assert record.sanitized_payload["title"] == "輪替金鑰[REDACTED]"
+    assert "Bearer [REDACTED]" in record.sanitized_payload["description"]
+
+    with closing(sqlite3.connect(tmp_path / "audit.db")) as raw:
+        stored = raw.execute("SELECT sanitized_payload FROM audit_logs").fetchall()
+    assert fake_key not in str(stored)
+
+
+async def test_an_email_touching_chinese_text_never_reaches_the_audit_store(
+    settings: Settings, tmp_path: Path
+) -> None:
+    emails = ("jane.doe@example.com", "bob@example.org")
+    args = {
+        "title": f"客戶信箱{emails[0]}收不到信",
+        "description": f"由{emails[0]}轉給{emails[1]}處理，備用_{emails[1]}",
+    }
+    async with running_server(settings) as h:
+        assert (await h.call("create_issue", **args, **VIEWER)).is_error is True  # 被拒絕也會留紀錄
+        assert (await h.call("create_issue", **args, **OPERATOR)).is_error is False
+        logs = await h.call("get_audit_logs", **ADMIN)
+    records = body(logs)["records"]
+    assert [r["outcome"] for r in records] == ["DENIED", "SUCCESS"]
+    for record in records:
+        assert record["sanitized_payload"]["title"] == "客戶信箱j***@example.com收不到信"
+        assert record["sanitized_payload"]["description"] == (
+            "由j***@example.com轉給b***@example.org處理，備用_b***@example.org"
+        )
+    assert not [e for e in emails if e in logs.content[0].text]
+
+    with closing(sqlite3.connect(tmp_path / "audit.db")) as raw:
+        stored = raw.execute("SELECT sanitized_payload FROM audit_logs").fetchall()
+    assert len(stored) == 3  # 查詢稽核本身也留一筆
+    assert not [e for e in emails if e in str(stored)]
+
+
+async def test_an_email_with_a_fullwidth_at_sign_never_reaches_the_audit_store(
+    settings: Settings, tmp_path: Path
+) -> None:
+    args = {
+        "title": "客戶信箱jane.doe\uff20example.com收不到信",
+        "description": "由jane.doe\uff20example.com轉給amy.lin@example.org處理",
+    }
+    async with running_server(settings) as h:
+        assert (await h.call("create_issue", **args, **VIEWER)).is_error is True
+        assert (await h.call("create_issue", **args, **OPERATOR)).is_error is False
+        logs = await h.call("get_audit_logs", **ADMIN)
+    records = body(logs)["records"]
+    assert [r["outcome"] for r in records] == ["DENIED", "SUCCESS"]
+    for record in records:
+        assert record["sanitized_payload"]["title"] == "客戶信箱j***\uff20example.com收不到信"
+        assert record["sanitized_payload"]["description"] == (
+            "由j***\uff20example.com轉給a***@example.org處理"
+        )
+
+    with closing(sqlite3.connect(tmp_path / "audit.db")) as raw:
+        stored = raw.execute("SELECT sanitized_payload FROM audit_logs").fetchall()
+    assert len(stored) == 3
+    # 只比對帳號：JSON 可能把全形符號存成跳脫字元，拿整串地址去找會永遠找不到
+    for local in ("jane.doe", "amy.lin"):
+        assert local not in logs.content[0].text
+        assert local not in str(stored)

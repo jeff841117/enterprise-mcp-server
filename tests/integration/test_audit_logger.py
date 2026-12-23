@@ -207,3 +207,36 @@ async def test_locked_store_is_reported_unavailable(tmp_path: Path) -> None:
         await audit.ping()  # 鎖釋放後恢復
     finally:
         await audit.engine.dispose()
+
+
+async def test_ping_detects_a_store_that_can_be_read_but_not_written(audit: AuditLogger) -> None:
+    """查得到資料不代表寫得進去：用觸發器擋下 INSERT，SELECT 與寫鎖都還正常。"""
+    async with audit.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "CREATE TRIGGER reject_insert BEFORE INSERT ON audit_logs "
+            "BEGIN SELECT RAISE(ABORT, 'rejected'); END"
+        )
+    with pytest.raises(AuditUnavailableError):
+        await audit.ping()
+
+    async with audit.engine.begin() as conn:
+        await conn.exec_driver_sql("DROP TRIGGER reject_insert")
+    await audit.ping()
+
+
+async def test_ping_leaves_no_trace(audit: AuditLogger) -> None:
+    await audit.append(_event(1))
+    for _ in range(3):
+        await audit.ping()
+    second = await audit.append(_event(2))
+
+    assert second.seq == 2  # 試寫不佔用流水號，稽核紀錄不會出現像被刪過的缺號
+    assert [r.request_id for r in (await audit.query()).records] == ["req-1", "req-2"]
+    status = await audit.verify_chain()
+    assert (status.verified, status.checked_rows) == (True, 2)
+
+
+async def test_pings_interleaved_with_appends_keep_the_chain(audit: AuditLogger) -> None:
+    await asyncio.gather(*(audit.append(_event(i)) if i % 2 else audit.ping() for i in range(20)))
+    status = await audit.verify_chain()
+    assert (status.verified, status.checked_rows) == (True, 10)

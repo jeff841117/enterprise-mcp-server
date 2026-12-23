@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from secrets import randbelow
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -108,6 +109,31 @@ def compute_row_hash(prev_hash: str, canonical: Mapping[str, Any]) -> str:
     return hashlib.sha256((prev_hash + body).encode("utf-8")).hexdigest()
 
 
+def _probe_row() -> dict[str, Any]:
+    """``ping()`` 試寫用的一列，一定會被回復。
+
+    ``seq`` 自己給負數、不向資料庫取號：PostgreSQL 的序列不隨交易回復，每次試寫都取號
+    會讓稽核紀錄出現缺號，看起來像被刪過。隨機值讓同時進行的試寫不會在唯一索引上互等。
+    """
+    probe_id = uuid4()
+    return {
+        "seq": -1 - randbelow(2**62),
+        "audit_id": probe_id,
+        "timestamp_utc": _utc_now(),
+        "request_id": "ping",
+        "actor_id": "ping",
+        "role": "ping",
+        "tool_name": "ping",
+        "target_source": AuditTarget.AUDIT_LOG.value,
+        "sanitized_payload": {},
+        "outcome": AuditOutcome.SUCCESS.value,
+        "error_code": None,
+        "latency_ms": 0,
+        "prev_hash": GENESIS_HASH,
+        "row_hash": hashlib.sha256(probe_id.bytes).hexdigest(),
+    }
+
+
 def _row_to_record(row: Mapping[str, Any]) -> AuditRecord:
     return AuditRecord(
         seq=row["seq"],
@@ -165,15 +191,34 @@ class AuditLogger:
             self._schema_ready = True
 
     async def ping(self) -> None:
-        """確認稽核庫此刻「寫得進去」：拿得到寫鎖（SQLite IMMEDIATE）且資料表存在。"""
+        """確認稽核庫此刻「寫得進去」：真的 INSERT 一列再回復，不留下資料也不消耗流水號。
+
+        只查詢是不夠的：唯讀的資料庫、沒有 INSERT 權限的帳號，SELECT 都會成功。
+        SQLite 的交易以 BEGIN IMMEDIATE 開始，所以也確認了拿得到寫鎖。
+        """
         await self.initialize()
         try:
-            async with self.engine.begin() as conn:
-                await conn.execute(select(audit_logs.c.seq).limit(1))
+            async with self.engine.connect() as conn:  # 沒有 commit：離開時一定回復
+                if conn.dialect.name == "postgresql":
+                    await self._require_sequence_privilege(conn)
+                await conn.execute(insert(audit_logs).values(**_probe_row()))
+                await conn.rollback()
         except _STORE_ERRORS as exc:
             raise AuditUnavailableError(
                 f"audit store is not writable ({type(exc).__name__})"
             ) from exc
+
+    @staticmethod
+    async def _require_sequence_privilege(conn: AsyncConnection) -> None:
+        """試寫自己給 ``seq``，測不到「能不能取號」，所以另外確認序列的權限。"""
+        allowed = await conn.scalar(
+            text(
+                "SELECT has_sequence_privilege("
+                "pg_get_serial_sequence('audit_logs', 'seq'), 'USAGE, UPDATE')"
+            )
+        )
+        if not allowed:
+            raise AuditUnavailableError("audit store is not writable (no sequence privilege)")
 
     # ---------- 寫入 ----------
 

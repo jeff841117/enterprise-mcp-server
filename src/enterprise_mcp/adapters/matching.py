@@ -5,18 +5,28 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-# 保留帶連字號的業務代碼（ORD-1001、OPS-1024、INC-2026-118）為單一詞
-_TOKEN = re.compile(r"[0-9a-z]+(?:-[0-9a-z]+)*")
+# 漢字（含擴充區、相容字）與「々」「〇」
+_HAN = r"\u3005\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+# 保留帶連字號的業務代碼（ORD-1001、OPS-1024、INC-2026-118）為單一詞；連續的漢字是另一種詞
+_TOKEN = re.compile(rf"(?P<han>[{_HAN}]+)|[0-9a-z]+(?:-[0-9a-z]+)*")
 _STOPWORDS = frozenset(
     {"a", "an", "and", "are", "for", "in", "is", "of", "on", "or", "the", "to", "with"}
 )
 
 
+def _bigrams(run: str) -> list[str]:
+    """中文沒有空白可以斷詞：連續漢字切成相鄰二字詞（退款政策 → 退款、款政、政策）。"""
+    return [run[i : i + 2] for i in range(len(run) - 1)] or [run]
+
+
 def tokenize(text: str) -> list[str]:
-    """小寫、去停用字、去重（保留順序）。"""
+    """小寫、去停用字、去重（保留順序）。漢字切成二字詞，只有一個字時保留單字。"""
     seen: dict[str, None] = {}
-    for token in _TOKEN.findall(text.lower()):
-        if token not in _STOPWORDS and (len(token) > 1 or token.isdigit()):
+    for match in _TOKEN.finditer(text.lower()):
+        token = match.group()
+        if match["han"]:
+            seen.update(dict.fromkeys(_bigrams(token)))
+        elif token not in _STOPWORDS and (len(token) > 1 or token.isdigit()):
             seen.setdefault(token, None)
     return list(seen)
 

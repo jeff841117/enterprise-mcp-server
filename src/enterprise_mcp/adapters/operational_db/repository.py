@@ -26,6 +26,18 @@ def _contains(column: Any, token: str) -> ColumnElement[bool]:
     return func.lower(column).like(f"%{escaped}%", escape="\\")
 
 
+def _matches_any(columns: Sequence[Any], tokens: Sequence[str]) -> ColumnElement[bool]:
+    """任何一個詞出現在任何一欄。
+
+    欄位先用空白接起來再比對（詞裡不會有空白，不會跨欄誤中），每個詞只產生一個條件：
+    500 字的中文查詢會有 499 個詞，每欄各一個 OR 會超過 SQLite 的運算式深度上限 1000。
+    """
+    haystack = columns[0]
+    for column in columns[1:]:
+        haystack = haystack + " " + column
+    return or_(*(_contains(haystack, token) for token in tokens))
+
+
 def _parse_ts(value: str) -> datetime:
     return datetime.fromisoformat(value).astimezone(UTC)
 
@@ -60,25 +72,13 @@ class OperationalDbRepository:
             await conn.execute(insert(orders), order_rows)
 
     async def search_customers(self, tokens: Sequence[str], limit: int) -> list[RowMapping]:
-        condition = or_(
-            *(
-                or_(_contains(customers.c.name, t), _contains(customers.c.customer_id, t))
-                for t in tokens
-            )
-        )
+        condition = _matches_any([customers.c.name, customers.c.customer_id], tokens)
         stmt = select(customers).where(condition).order_by(customers.c.customer_id).limit(limit)
         return await self._fetch(stmt)
 
     async def search_orders(self, tokens: Sequence[str], limit: int) -> list[RowMapping]:
-        condition = or_(
-            *(
-                or_(
-                    _contains(orders.c.order_id, t),
-                    _contains(orders.c.customer_id, t),
-                    _contains(customers.c.name, t),
-                )
-                for t in tokens
-            )
+        condition = _matches_any(
+            [orders.c.order_id, orders.c.customer_id, customers.c.name], tokens
         )
         stmt = (
             select(orders, customers.c.name.label("customer_name"))
